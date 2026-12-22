@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Text to Binary Image and Back</title>
+<link href="https://fonts.googleapis.com/css2?family=Anonymous+Pro:wght@400;700&display=swap" rel="stylesheet">
+<style>
+  * { box-sizing: border-box; }
+  body, textarea, button, input { font-family: 'Anonymous Pro', monospace; }
+  h1, h2 { font-family: Arial, sans-serif; }
+  body { margin: 0; padding: 40px 16px; background: #f4f4f4; color: #111; text-align: center; }
+  main { max-width: 760px; margin: 0 auto; }
+  h1 { font-size: 30px; margin: 0 0 32px; }
+  h2 { font-size: 18px; margin: 0 0 16px; }
+  section { background: white; border: 1px solid #ddd; border-radius: 16px; padding: 28px; margin-bottom: 20px; }
+  textarea { display: block; width: 100%; max-width: 52ch; margin: 0 auto 16px; padding: 12px; font-size: 16px; border: 1px solid #bbb; border-radius: 8px; }
+  button { background: black; color: white; border: none; border-radius: 20px; padding: 10px 20px; margin: 4px; font-size: 16px; cursor: pointer; }
+  button:hover { background: #555; }
+  canvas { max-width: 100%; }
+  input { max-width: 100%; margin-bottom: 16px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Text to Binary Image Converter</h1>
+
+  <section>
+    <h2>Your Text</h2>
+    <textarea id="inputText" rows="6" cols="50" placeholder="Enter your text here..."></textarea>
+    <button onclick="textToBinaryImage()">Convert to Image</button>
+    <button onclick="saveImage()">Save Image</button>
+    <button onclick="saveSTL()">Save STL</button>
+  </section>
+
+  <section>
+    <h2>Binary Image</h2>
+    <canvas id="binaryCanvas" width="0" height="0"></canvas>
+  </section>
+
+  <section>
+    <h2>Image to Text</h2>
+    <p>Upload a PNG made with “Save Image”.</p>
+    <input type="file" id="uploadImage" accept="image/png" onchange="loadImage()">
+    <textarea id="outputText" rows="5" cols="50" readonly></textarea>
+  </section>
+</main>
+
+<script>
+        const squareSize = 20;
+        const bitsPerChar = 16;
+
+       const MAX_ROWS = 10;   // characters per column
+const GAP = 1;         // white squares between columns
+
+function makeGrid(text) {
+    let codes = [...text].map(c => c.charCodeAt(0).toString(2).padStart(bitsPerChar, "0"));
+    while (codes.length && codes[0].length > 1 && codes.every(r => r[0] === "0"))
+        codes = codes.map(r => r.slice(1));          // remove the solid left columns
+
+    const rows = [];
+    const blocks = Math.ceil(codes.length / MAX_ROWS);
+    const height = Math.min(codes.length, MAX_ROWS);
+    for (let i = 0; i < height; i++) {
+        const parts = [];
+        for (let b = 0; b < blocks; b++)
+            parts.push(codes[b * MAX_ROWS + i] || "1".repeat(codes[0].length));   // 1 = empty
+        rows.push(parts.join("1".repeat(GAP)));
+    }
+    return rows;
+}
+
+function textToBinaryImage() {
+    const rows = makeGrid(document.getElementById("inputText").value);
+    const canvas = document.getElementById("binaryCanvas");
+    const ctx = canvas.getContext("2d");
+    canvas.width = rows.length ? rows[0].length * squareSize : 0;
+    canvas.height = rows.length * squareSize;
+    rows.forEach((r, i) => [...r].forEach((bit, j) => {
+        ctx.fillStyle = bit === "1" ? "#ffffff" : "#000000";
+        ctx.fillRect(j * squareSize, i * squareSize, squareSize, squareSize);
+    }));
+}
+
+        function saveImage() {
+            const canvas = document.getElementById("binaryCanvas");
+            const link = document.createElement('a');
+            link.download = 'binary_image.png';
+            link.href = canvas.toDataURL();
+            link.click();
+        }
+
+        function loadImage() {
+            const input = document.getElementById('uploadImage');
+            const file = input.files[0];
+            const reader = new FileReader();
+            const canvas = document.getElementById("binaryCanvas");
+            const ctx = canvas.getContext("2d");
+
+            reader.onload = function(event) {
+                const img = new Image();
+                img.onload = function() {
+                    canvas.width = img.width;
+                    canvas.height = img.height;
+                    ctx.drawImage(img, 0, 0);
+                    binaryImageToText();
+                }
+                img.src = event.target.result;
+            }
+
+            if (file) {
+                reader.readAsDataURL(file);
+            }
+        }
+  function binaryImageToText() {
+    const canvas = document.getElementById("binaryCanvas");
+    const ctx = canvas.getContext("2d");
+    const cols = canvas.width / squareSize, rows = canvas.height / squareSize;
+    const out = document.getElementById("outputText");
+    if (!Number.isInteger(cols) || !Number.isInteger(rows)) {
+        out.value = "This is not an original image from Save Image.";
+        return;
+    }
+    // read the middle of each square: white = 1, black = 0
+    const grid = [];
+    for (let i = 0; i < rows; i++) {
+        let r = "";
+        for (let j = 0; j < cols; j++)
+            r += ctx.getImageData((j + 0.5) * squareSize, (i + 0.5) * squareSize, 1, 1).data[0] > 127 ? "1" : "0";
+        grid.push(r);
+    }
+    // find how many squares wide each column of characters is
+    const fits = w => {
+        if ((cols + 1) % (w + GAP) !== 0) return false;
+        for (let x = 0; x < cols; x += w + GAP) {
+            if (x + w < cols && grid.some(r => r[x + w] !== "1")) return false;
+        }
+        return true;
+    };
+    const w = [7, 6, 8, 9, 10, 11, 12, 13, 14, 15, 16, 5, 4].find(fits);
+    if (!w) { out.value = "Could not read this image."; return; }
+
+    let text = "";
+    for (let x = 0; x < cols; x += w + GAP)
+        for (const r of grid) {
+            const bits = r.slice(x, x + w);
+            if (bits.includes("0")) text += String.fromCharCode(parseInt(bits, 2));   // all white = no character
+        }
+    out.value = text;
+}
+
+  function saveSTL() {
+    const text = document.getElementById("inputText").value;
+    if (!text) return;
+    const H = 0.4;
+    const BASE = 0;   // 0 = only squares; 0.4 = thin plate holding them together
+
+  const rows = makeGrid(text);
+    const mm = Math.min(5, 240 / Math.max(rows[0].length, rows.length));   // fits a 25 x 25 cm plate
+
+    let stl = "solid bits\n";
+    function box(x0, y0, x1, y1, h) {
+        const v = [[x0,y0,0],[x1,y0,0],[x1,y1,0],[x0,y1,0],[x0,y0,h],[x1,y0,h],[x1,y1,h],[x0,y1,h]];
+        for (const [a,b,c,d] of [[0,3,2,1],[4,5,6,7],[0,1,5,4],[1,2,6,5],[2,3,7,6],[3,0,4,7]])
+            for (const t of [[a,b,c],[a,c,d]])
+                stl += "facet normal 0 0 0\nouter loop\n" + t.map(i => "vertex " + v[i].join(" ")).join("\n") + "\nendloop\nendfacet\n";
+    }
+    if (BASE) box(0, 0, rows[0].length * mm, rows.length * mm, BASE);
+    rows.forEach((r, i) => [...r].forEach((bit, j) => {
+        if (bit === "0") {                        // 0 = black
+            const x = j * mm, y = (rows.length - 1 - i) * mm;
+            box(x - 0.1, y - 0.1, x + mm + 0.1, y + mm + 0.1, H);
+        }
+    }));
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(new Blob([stl + "endsolid bits\n"]));
+    link.download = "binary_image.stl";
+    link.click();
+}
+    </script>
+</body>
+</html>
